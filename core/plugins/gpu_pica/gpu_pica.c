@@ -1688,6 +1688,146 @@ static noinline tcache *PICA_HOT(texture_for_slow) texture_for_slow(u32 page, u3
 	return c;
 }
 
+// framebuffer_texture's answer for a draw to leave out (gldbg=67108864)
+#define SKIP_DRAW ((tcache *)1)
+
+// gldbg=67108864 (opt-in, less accurate): draws reading a framebuffer, or a
+// parked copy of one (Xenogears distorts the bottom of its picture from there),
+// are left out. State in .bb_late.bss: .pica_rtt.bss would move pinned data.
+static struct { s16 x, y, w, h; u32 stamp; } fbcopy[4] __attribute__((section(".bb_late.bss")));
+static unsigned fbcopy_last __attribute__((section(".bb_late.bss")));
+static bool fb_skipped __attribute__((section(".bb_late.bss")));   // since the last shift back
+
+static bool in_framebuffer(int l, int t, int r, int b)
+{
+	int sx = gpu.screen.src_x, sy = gpu.screen.src_y;
+	return (l < sx + gpu.screen.w && r > sx && t < sy + gpu.screen.h && b > sy) ||
+		(l < ps.dx2 && r > ps.dx1 && t < ps.dy2 && b > ps.dy1);
+}
+
+// Xenogears draws its distorted picture 32 rows low and copies it back up.
+// With those draws left out, that copy would move the plain picture instead
+// and leave a shifted line where the bottom rows begin: leave it out too.
+static __attribute__((__noinline__, section(".bb_frontend_cold.text")))
+bool skipped_shift(int sx, int sy, int dx, int dy, int w, int h)
+{
+	if (!(pica_debug & PICA_DEBUG_SKIP_FEEDBACK) || !fb_skipped ||
+		!(sx < dx + w && dx < sx + w && sy < dy + h && dy < sy + h) ||
+		sx < ps.dx1 || sx + w > ps.dx2 || sy < ps.dy1 || sy + h > ps.dy2 ||
+		dx < ps.dx1 || dx + w > ps.dx2 || dy < ps.dy1 || dy + h > ps.dy2)
+		return false;
+	fb_skipped = false;
+	return true;
+}
+
+// after a VRAM copy: remember one that took framebuffer pixels elsewhere
+static __attribute__((__noinline__, section(".bb_frontend_cold.text")))
+void note_copy(int sx, int sy, int dx, int dy, int w, int h)
+{
+	if (!(pica_debug & PICA_DEBUG_SKIP_FEEDBACK) || !in_framebuffer(sx, sy, sx + w, sy + h) ||
+		in_framebuffer(dx, dy, dx + w, dy + h))
+		return;
+	__typeof__(fbcopy[0]) *c = &fbcopy[fbcopy_last];
+	if (c->w == w && c->x == dx && dy <= c->y + c->h && dy + h >= c->y) {   // the next strip
+		int bottom = dy + h > c->y + c->h ? dy + h : c->y + c->h;
+		if (dy < c->y) c->y = dy;
+		c->h = bottom - c->y;
+	} else {
+		fbcopy_last = (fbcopy_last + 1) & 3;
+		c = &fbcopy[fbcopy_last];
+		c->x = dx; c->y = dy; c->w = w; c->h = h;
+	}
+	c->stamp = gen_clock;
+}
+
+static __attribute__((__noinline__, section(".bb_frontend_cold.text")))
+bool skipped_source(u32 page, int u0, int u1, int v0, int v1)
+{
+	int x = (page & 15) * 64, y = ((page >> 4) & 1) * 256;
+	int l = x + u0, r = x + u1 + 1, t = y + v0, b = y + v1 + 1;
+	if (in_framebuffer(l, t, r, b))
+		return fb_skipped = true;
+	// Inside a parked copy (a quad's far edge may be one texel past it), and
+	// nothing else written there since.
+	for (int i = 0; i < 4; i++)
+		if (l >= fbcopy[i].x && r - 1 <= fbcopy[i].x + fbcopy[i].w &&
+			t >= fbcopy[i].y && b - 1 <= fbcopy[i].y + fbcopy[i].h &&
+			fine_stamp(l, t, r - l - 1, b - t - 1) <= fbcopy[i].stamp)
+			return true;
+	return false;
+}
+
+// Screen distortion effects redraw a framebuffer as hundreds of small quads
+// sampling it. Converting each quad's own square split the command list twice
+// a quad (Xenogears: ~500 splits a frame), so convert all of the framebuffer
+// in the page at once and let the quads share it. In the drawing area they
+// then read it as it was, not each other's output (gldbg=134217728 converts
+// per quad again). Returns NULL for any other texture, SKIP_DRAW for a draw to
+// leave out. In .pica_rtt.text: growth there moves no pinned code.
+static __attribute__((__noinline__, section(".pica_rtt.text")))
+tcache *framebuffer_texture(u32 page, u32 clut, int u0, int u1, int v0, int v1)
+{
+	// the entries last read from the drawing area, and in which pass
+	static struct { tcache *c; u32 pass; } snap[8] __attribute__((section(".bb_late.bss")));
+	static unsigned oldest __attribute__((section(".bb_late.bss")));
+	if ((pica_debug & PICA_DEBUG_SKIP_FEEDBACK) && skipped_source(page, u0, u1, v0, v1))
+		return SKIP_DRAW;
+	if (rtt_old() || (pica_debug & PICA_DEBUG_EXACT_FEEDBACK) || !atlas_target || !frame_open ||
+		(ps.texwin & 0x3ff) || u0 < 0 || v0 < 0 || u1 > 255 || v1 > 255)
+		return NULL;
+	int pg = page & 0x1f, px = (pg & 15) * 64, py = (pg >> 4) * 256;
+	int x0 = px + u0, x1 = px + u1 + 1, y0 = py + v0, y1 = py + v1 + 1;
+	int fx0 = ps.dx1, fy0 = ps.dy1, fx1 = ps.dx2, fy1 = ps.dy2;
+	// Only a screen-sized area is a framebuffer: games also render textures
+	// with a larger one, and must read back what they have just drawn there.
+	// (games may draw a few more lines than they show: Xenogears 224, 216)
+	bool drawing = fx1 - fx0 <= gpu.screen.w && fy1 - fy0 <= gpu.screen.h + 32 &&
+		x0 < fx1 && x1 > fx0 && y0 < fy1 && y1 > fy0;
+	if (!drawing) {
+		fx0 = gpu.screen.src_x; fy0 = gpu.screen.src_y;
+		fx1 = fx0 + gpu.screen.w; fy1 = fy0 + gpu.screen.h;
+		if (!(x0 < fx1 && x1 > fx0 && y0 < fy1 && y1 > fy0))
+			return NULL;
+	}
+	// pixels the CPU wrote are decoded by the CPU: only as much as asked for
+	bool gpu_drawn = false;
+	for (int y = y0 >> 3; y <= (y1 - 1) >> 3 && !gpu_drawn; y++)
+		for (int x = x0 >> 3; x <= (x1 - 1) >> 3 && !gpu_drawn; x++)
+			gpu_drawn = fine_drawn[y & 63][(x & 127) >> 5] & (1u << (x & 31));
+	if (!gpu_drawn)
+		return NULL;
+	if (fx0 - px < u0) u0 = fx0 > px ? (fx0 - px) & ~31 : 0;
+	if (fx1 - px - 1 > u1) u1 = fx1 - px > 255 ? 255 : (fx1 - px - 1) | 31;
+	if (fy0 - py < v0) v0 = fy0 > py ? (fy0 - py) & ~31 : 0;
+	if (fy1 - py - 1 > v1) v1 = fy1 - py > 255 ? 255 : (fy1 - py - 1) | 31;
+
+	// Within one pass over the drawing area (same frame and area, and no
+	// upload, fill or copy in its rows) what was converted stays in use,
+	// although the effect's own quads draw over their source.
+	u32 pass = frame_seq << 16 | (ps.area_gen & 0xffff), written = 0;
+	if (drawing) {
+		for (int y = ps.dy1; y < ps.dy2; y++)
+			if (cpu_row_gen[y & 511] > written) written = cpu_row_gen[y & 511];
+		for (int i = 0; i < 8; i++)
+			if (snap[i].c && snap[i].pass == pass && written <= snap[i].c->stamp)
+				snap[i].c->checked = gen_clock;   // passes cache_valid
+	}
+	tcache *c = texture_for_slow(page, clut, u0, u1, v0, v1);
+	if (drawing) {
+		// no other lookup may take these for checked
+		int slot = -1;
+		for (int i = 0; i < 8; i++) {
+			if (snap[i].c && snap[i].pass == pass) snap[i].c->checked = 0;
+			if (snap[i].c == c) slot = i;
+		}
+		c->checked = 0;
+		if (slot < 0) slot = oldest++ & 7;
+		snap[slot].c = c;
+		snap[slot].pass = pass;
+	}
+	return c;
+}
+
 // This deliberately stays out of the primitive code: one small hot function
 // replaces the large lookup/allocator/decoder path on repeated requests.
 static noinline tcache *PICA_HOT(texture_for_impl) texture_for_impl(u32 page, u32 clut,
@@ -1706,7 +1846,11 @@ static noinline tcache *PICA_HOT(texture_for_impl) texture_for_impl(u32 page, u3
 		have_last = true;
 		return c;
 	}
-	tcache *c = texture_for_slow(page, clut, u0, u1, v0, v1);
+	tcache *c;
+	// 15-bit: may sample a framebuffer (never memoized, checked every time)
+	if ((page & 0x100) && (c = framebuffer_texture(page, clut, u0, u1, v0, v1)))
+		return c;
+	c = texture_for_slow(page, clut, u0, u1, v0, v1);
 	if (rtt_cache_rebuild) return c;
 	// A wrapped request decodes the full page. Record its normalized bounds.
 	if ((unsigned)u0 > 255 || (unsigned)u1 > 255 ||
@@ -2656,6 +2800,8 @@ static void PICA_HOT(draw_poly_impl) draw_poly_impl(const u32 *w, u32 cmd)
 		return;
 	}
 	tcache *tex = textured ? texture_for(page, clut, u0, u1, v0, v1) : plain;
+	if (tex == SKIP_DRAW)
+		return;
 	// Inside the area bx1 <= dx2 already: only the exact edge needs a clamp.
 	const int fine = !rtt_old();
 	mark_drawn(bx0, by0, bx1 - (fine & (bx1 >= ps.dx2)), by1 - (fine & (by1 >= ps.dy2)));
@@ -2800,6 +2946,8 @@ static void draw_poly_slow(const u32 *w, u32 cmd, u32 page, u32 clut)
 			v1 = v[k].v > v1 ? v[k].v : v1;
 		}
 		tex = texture_for(page, clut, u0, u1, v0, v1);
+		if (tex == SKIP_DRAW)
+			return;
 		int du = tex->ax - tex->rx, dv = tex->ay - tex->ry;
 		for (int k = 0; k < ntri * 3; k++) {   // into the square's place in its atlas
 			tri[k].u += du;
@@ -2886,12 +3034,37 @@ static void set_ex(u32 word)
 	}
 }
 
+static bool skipped_shift(int sx, int sy, int dx, int dy, int w, int h);
+
+// An overlapping copy upwards (Xenogears moves its distorted picture back up
+// every frame; on the CPU that waited for the GPU and read 61440 pixels back)
+// goes in bands as tall as the shift, top first: no band overlaps its own
+// destination, and none reads rows an earlier one wrote.
+static __attribute__((__noinline__, section(".bb_frontend_cold.text")))
+void gx_copy_rect(int sx, int sy, int dx, int dy, int w, int h)
+{
+	bool overlap = sx<dx+w && dx<sx+w && sy<dy+h && dy<sy+h;
+	int band = overlap ? sy - dy : h;
+	// A native 8-row band is w*16 bytes; GX line/gap fields use
+	// 16-byte units. One strided transfer avoids consuming a GX queue
+	// entry for every band of a tall rectangle.
+	u32 dim=GX_BUFFER_DIM(w,VRAM_W-w);
+	for (int y = 0; y < h; y += band) {
+		int rows = h - y < band ? h - y : band;
+		C3D_FrameSplit(0);   // also the frontend's GX-queue guard
+		st_splits++;
+		GX_TextureCopy((u32*)((u16*)vram_tex.data+tiled(sx,sy+y,VRAM_W)),dim,
+			(u32*)((u16*)vram_tex.data+tiled(dx,dy+y,VRAM_W)),dim,w*rows*2,8);
+	}
+}
+
 struct copy_request { int sx, sy, dx, dy, w, h; unsigned mask; int result; };
 static void copy_on_thread(void *data)
 {
 	struct copy_request *r=data;
 	int sx=r->sx, sy=r->sy, dx=r->dx, dy=r->dy, w=r->w, h=r->h;
 	r->result=0;
+	if (skipped_shift(sx,sy,dx,dy,w,h)) { r->result=1; return; }
 	if (rtt_old() && !(pica_debug & RTT_OLD) && sx >= 0 && sy >= 0 &&
 		w > 0 && h > 0 && sx+w <= VRAM_W && sy+h <= VRAM_H) {
 		unsigned mask = ((2u << ((sx+w-1)>>6))-1) & ~((1u << (sx>>6))-1);
@@ -2899,21 +3072,14 @@ static void copy_on_thread(void *data)
 			if (drawn[y] & mask) { activate_rtt(); break; }
 	}
 	// Native tile copies preserve every RGB and mask bit. Partial tiles,
-	// wrapping, overlap and E6 mask operations use the CPU fallback.
+	// wrapping, downward overlap and E6 mask operations use the CPU fallback.
 	if (!ready || rtt_old() || r->mask || ((sx|sy|dx|dy|w|h)&7) ||
 		sx+w>VRAM_W || dx+w>VRAM_W || sy+h>VRAM_H || dy+h>VRAM_H ||
-		(sx<dx+w && dx<sx+w && sy<dy+h && dy<sy+h)) return;
+		(dy>=sy && sx<dx+w && dx<sx+w && dy<sy+h)) return;
 	if (!frame_open && pica_open_frame) pica_open_frame();
 	if (!frame_open) return;
 	flush();
-	C3D_FrameSplit(0);
-	st_splits++;
-	// A native 8-row band is w*16 bytes; GX line/gap fields use
-	// 16-byte units. One strided transfer avoids consuming a GX queue
-	// entry for every band of a tall rectangle.
-	u32 dim=GX_BUFFER_DIM(w,VRAM_W-w);
-	GX_TextureCopy((u32*)((u16*)vram_tex.data+tiled(sx,sy,VRAM_W)),dim,
-		(u32*)((u16*)vram_tex.data+tiled(dx,dy,VRAM_W)),dim,w*h*2,8);
+	gx_copy_rect(sx,sy,dx,dy,w,h);
 	// The CPU copy is deferred until someone actually reads the destination.
 	// Mark only complete native tiles; the source was never read by the CPU.
 	mark_vram(dx,dy,w,h);
@@ -2923,6 +3089,7 @@ static void copy_on_thread(void *data)
 	clear_tex_cache();
 	base_dirty=state_dirty=true; sent_valid=false;
 	st_gpu_copies++;
+	note_copy(sx,sy,dx,dy,w,h);
 	r->result=1;
 }
 

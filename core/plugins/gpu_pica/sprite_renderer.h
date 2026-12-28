@@ -144,6 +144,8 @@ static void sprite(int x, int y, int sw, int sh, int u, int v, u32 col, u32 cmd,
 		// resource descriptors for them on the Old's small caches.
 		if (sw >= 128 && sh <= 4 && native_sprite(x,y,sw,sh,u,v,col,cmd)) return;
 		tex = texture_for(ps.texpage, clut, ua, ub - 1, va, vb - 1);
+		if (tex == SKIP_DRAW)
+			return;
 		u0 += tex->ax - tex->rx; u1 += tex->ax - tex->rx;
 		v0 += tex->ay - tex->ry; v1 += tex->ay - tex->ry;
 	}
