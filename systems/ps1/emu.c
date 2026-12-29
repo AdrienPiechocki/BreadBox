@@ -68,6 +68,23 @@
 #include "../../core/plugins/gpulib/psx3d_frameskip.h"
 #include "../../core/plugins/gpu_pica/gpu_pica.h"
 #include "frame_pace_loop.h"
+#include "bb_ra.h"
+
+/* The disc reader of the core (cdriso), used to identify the game for achievements. */
+int ISOreadTrack(const unsigned char *time, void *buf);
+
+PSX3D_COLD_FN(ra_sector) static bool ra_sector(uint32_t sector, uint8_t *out)
+{
+	static unsigned char raw[2352];   // every disc format hands back a raw sector
+	uint32_t at = sector + 150;   // the lead-in comes before sector 0
+	unsigned char msf[3] = { at / 75 / 60, at / 75 % 60, at % 75 };
+	if (ISOreadTrack(msf, raw))
+		return false;
+	// Data follows the header (mode 1) or the subheader (mode 2). A 2048-byte
+	// image gets a made-up header with no sync mark, and its data at 24.
+	memcpy(out, raw + (raw[1] == 0xff && raw[15] == 1 ? 16 : 24), 2048);
+	return true;
+}
 #define SRM_CHECK_FRAMES 180
 #define DISPLAY_HZ 59.831        // 3DS LCD refresh rate   // look for memory card writes every ~3 seconds
 #define PACE_DEBT 3ULL            // frames of lateness the pacer keeps when far behind
@@ -393,6 +410,9 @@ static bool environment(unsigned cmd, void *data)
 			ps1_core_message("%s", m->msg);
 		return true;
 	}
+	case RETRO_ENVIRONMENT_SET_MEMORY_MAPS:
+		bb_ra_memory_map(data);
+		return true;
 	default:
 		{
 			static u32 seen[8];   // log each unknown request once
@@ -690,7 +710,11 @@ static BB_MENU_CODE bool state_load_impl(const char *path, int slot, const state
 }
 PSX3D_COLD_FN(state_load_run) static bool state_load_run(const char *path, int slot,
 	const states_token_t *expected, bool (*take_undo)(void *), void *undo_ctx, bool *kept_out, bool *partly_out)
-{ return state_load_impl(path, slot, expected, take_undo, undo_ctx, kept_out, true, partly_out); }
+{
+	bool ok = state_load_impl(path, slot, expected, take_undo, undo_ctx, kept_out, true, partly_out);
+	bb_ra_reset();   // another moment of the game: achievement progress starts over
+	return ok;
+}
 PSX3D_COLD_FN(state_load_file) static bool state_load_file(const char *path, int slot)
 { return state_load_run(path, slot, NULL, NULL, NULL, NULL, NULL); }
 
@@ -990,7 +1014,7 @@ PSX3D_COLD_FN(card_put_back) static void card_put_back(const hist_entry_t *e)
 	}
 	history_added_sparing(game_name, fresh, result == CARD_RESTORE_WRITE_FAILED && undo.what ? undo.target.e.path : NULL);
 	if (result != CARD_RESTORE_DONE) return;
-	retro_reset();
+	retro_reset(); bb_ra_reset();
 	rewind_reset();
 	undo_set(UNDO_RESET, -1, &copy);
 	osd("Memory card put back: the game restarted");
@@ -1397,7 +1421,7 @@ PSX3D_COLD_FN(menu_run) static bool menu_run(int initial_screen)
 						UI_RESTART_GAME_ANSWER, true)) {
 					save_ref_t copy;
 					bool kept = safety_copy(HIST_RESET, NULL, &copy);
-					retro_reset();
+					retro_reset(); bb_ra_reset();
 					rewind_reset();
 					if (kept) {
 						undo_set(UNDO_RESET, -1, &copy);
@@ -1418,9 +1442,10 @@ PSX3D_COLD_FN(menu_run) static bool menu_run(int initial_screen)
 					while (steps < PAUSE_REWIND_STEPS && (step = rewind_step_direct()) > 0)
 						steps++;
 					log_printf("rewind: pause row, %d steps of %d, result %d\n", steps, PAUSE_REWIND_STEPS, step);
+					if (steps) bb_ra_reset();
 					if (step < 0 && state_last_result == STATE_PARTLY) {
 						// never play on in a half-restored game (it could save its card)
-						retro_reset();
+						retro_reset(); bb_ra_reset();
 						rewind_reset();
 						emu_osd_alert("Rewind failed: the game was restarted");
 						pending_keys |= KEY_B;
@@ -2046,6 +2071,8 @@ static bool run_game(const char *path, const char *save_name, const char *title)
 		clip_close();
 		return false;
 	}
+	bb_ra_expect(BB_RA_PS1);
+	bb_ra_disc(ra_sector);   // before anything else reads the disc
 	// DualShock: starts in digital mode, games switch it to analog themselves,
 	// and analog-only games (Ape Escape) need it plugged in
 	retro_set_controller_port_device(0, RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_ANALOG, 1));
@@ -2130,6 +2157,7 @@ static bool run_game(const char *path, const char *save_name, const char *title)
 	if (sw_pmu0 >= 0)
 		pmu_start(sw_pmu0, sw_pmu1 >= 0 ? sw_pmu1 : 0);
 	dev_game_started(game_title, initial_state_ok);
+	if (initial_state_ok && clip_requested < 0) bb_ra_start(path, emu_osd_alert);
 	statsview_context(NULL,g_new3ds && g_cfg.touch_click_left,NULL);
  statsview_begin(game_title);
 	fps_t0 = osGetTime();
@@ -2228,7 +2256,7 @@ static bool run_game(const char *path, const char *save_name, const char *title)
 				int step = rewind_step();
 				if (step < 0 && state_last_result == STATE_PARTLY) {
 					// never play on in a half-restored game (it could save its card)
-					retro_reset();
+					retro_reset(); bb_ra_reset();
 					rewind_reset();
 					emu_osd_alert("Rewind failed: the game was restarted");
 				} else if (step < 0)
@@ -2238,6 +2266,7 @@ static bool run_game(const char *path, const char *save_name, const char *title)
 			}
 			audio_muted = true;
 			retro_run();
+			bb_ra_reset();
 			emulated++;
 			statsview_frame();   // count the emulated vblank, including rewind/FF
 			audio_muted = false;
@@ -2254,6 +2283,7 @@ static bool run_game(const char *path, const char *save_name, const char *title)
 				audio_muted = true;
 				CDT_FRAME(); pmu_begin();
 				retro_run();
+				bb_ra_frame();
 				pmu_end();
 				emulated++;
 				statsview_frame();
@@ -2262,6 +2292,7 @@ static bool run_game(const char *path, const char *save_name, const char *title)
 			audio_muted = ff;
 			CDT_FRAME(); pmu_begin();
 			if (clip_active) clip_frame(); else retro_run();
+			bb_ra_frame();
 			pmu_end();
 			emulated++;
 			statsview_frame();
@@ -2596,6 +2627,7 @@ static bool run_game(const char *path, const char *save_name, const char *title)
 	bottom_backlight(true);
 	playlog_end();
 	cheats_unload();
+	bb_ra_stop();
 	retro_unload_game();
 	config_game_end();
 	audio_exit();

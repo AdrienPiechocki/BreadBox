@@ -28,6 +28,7 @@
 #include "gb_retro.h"
 #include "retro_ctr.h"
 #include "retro_speed.h"
+#include "bb_ra.h"
 #include "ui.h"
 #include "system_3d.h"
 
@@ -481,6 +482,18 @@ BB_MENU_CODE static bool dev_option(const char *word)
  return bb_gb_arena_extra_option(word, &remote_arena_extra);
 }
 
+/* Achievements identify the cartridge, not the archive it is in. */
+static void ra_zipped(const char *path)
+{
+ bb_gb_member member;
+ bb_gb_digest digest;
+ if(!bb_gb_zip_read(path,&member,NULL,0,&digest,NULL,NULL) || !member.size || member.size>8u*1024*1024)return;
+ const size_t size=member.size;
+ void *data=malloc(size);
+ if(data && bb_gb_zip_read(path,&member,data,size,&digest,NULL,NULL))bb_ra_content(data,size);
+ free(data);
+}
+
 static bb_run_result run(const bb_launch *launch, char *error, size_t cap)
 {
  size_t arena_bytes;
@@ -556,6 +569,8 @@ static bb_run_result run(const bb_launch *launch, char *error, size_t cap)
 #ifdef BB_GB_LAYER3D
  bb_retro_ctr_stereo(&bb_gb_stereo_ops);
 #endif
+bb_ra_expect(BB_RA_GB);
+ if(bb_gb_zip_path(launch->path))ra_zipped(launch->path);
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
  const bb_retro_progress progress={.resolve=resolve_progress};
  bb_run_result result=bb_retro_ctr_run_progress(&session,&desc,&progress,error,cap,NULL,0);

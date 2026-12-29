@@ -24,6 +24,7 @@
 #include "playlog.h"
 #include "home.h"
 #include "app_main.h"
+#include "bb_ra.h"
 #include "gba.h"
 #include "bb_arena.h"
 #include "bb_system.h"
@@ -472,7 +473,7 @@ static void session_reset(void)
 {
  u32 rtc[3];bool has_rtc=gpsp_retro_get_rtc(rtc);
  gpsp_retro_reset();if(has_rtc)gpsp_retro_set_rtc(rtc);
- gba_speed_reset();
+ gba_speed_reset();bb_ra_reset();
 }
 static int setting_row;
 static flist_t settings_list;
@@ -732,6 +733,7 @@ int gba_run(const char *path)
         else if(resume)state_ok=state_load(10);
         if(test_mode==3)log_printf("gba: speedtest continue load=%d\n",state_ok);
         dev_game_started(base,state_ok);
+        if(!went_back){bb_ra_expect(BB_RA_GBA);bb_ra_start(path,message);}
         if(audio_ready)audio_pause(false);
         if(!went_back)home_note_game(path,name,menu_title,"gba-continue");
     }
@@ -847,7 +849,7 @@ int gba_run(const char *path)
         for(unsigned extra=ff?GBA_FF_EXTRA:0;extra;extra--) {
             skip_video=true;probe_frame=false;
             bb_retro_run_frame(&retro_host,held,true);
-            gba_speed_capture();ff_extra++;
+            gba_speed_capture();ff_extra++;bb_ra_frame();
         }
         u64 before=svcGetSystemTick();
         skip_video=!ff && gba_clock_skip(&clock,before);
@@ -859,7 +861,8 @@ int gba_run(const char *path)
         picture_ready=false;
         if(indexed_ready)gba_index_gpu_fence();
         gba_phase_run(&retro_host,held,skip_video);
-        if(speed_icon>=0)gba_speed_capture();   /* not while stepping back */
+        if(speed_icon>=0){gba_speed_capture();bb_ra_frame();}   /* not while stepping back */
+        else bb_ra_reset();
         /* NULL/duplicate callbacks retain the complete previous LCD picture. */
         skip_video |= !picture_ready;
         if(boot_hold)boot_step(paused_ticks,frames,picture_ready);
@@ -970,6 +973,7 @@ stopped:
     if(boot_hold)boot_end();   // left within the first pictures: no held dim into the next screen
     u64 wall_ticks=svcGetSystemTick()-run_start;
     u64 run_ticks=wall_ticks>paused_ticks?wall_ticks-paused_ticks:1;
+    bb_ra_stop();   /* before the core and its memory go */
     flush_fps();gba_speed_end();gba_touch_reset();statsview_context(NULL,false,NULL);audio_muted=false;speed_icon=0;   /* frees the history before the saves need memory */
     if(indexed_ready)gba_index_gpu_exit();indexed_ready=indexed_picture=false;
     gpsp_gba_journal_config(0,NULL);
@@ -1025,7 +1029,7 @@ size_t gba_session_state_size(void) {return core_held()?gpsp_retro_serialize_siz
 bool gba_session_state_save(void *buf,size_t cap,size_t *len)
 {return bb_retro_state_save(&retro_host,buf,cap,len);}
 bb_state_result gba_session_state_load(const void *buf,size_t len,bool keep)
-{bb_state_result result=bb_retro_state_load(&retro_host,buf,len,keep);if(result==BB_STATE_PARTLY)bb_save_invalidate();return result;}
+{bb_state_result result=bb_retro_state_load(&retro_host,buf,len,keep);if(result==BB_STATE_PARTLY)bb_save_invalidate();bb_ra_reset();return result;}
 bool gba_session_battery(void **data,size_t *size)
 {return bb_retro_battery(&retro_host,data,size);}
 size_t gba_session_rtc_size(void){u32 rtc[3];return gpsp_retro_get_rtc(rtc)?sizeof(rtc):0;}

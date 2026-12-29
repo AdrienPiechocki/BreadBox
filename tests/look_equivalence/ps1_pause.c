@@ -89,6 +89,7 @@ static void make_path(char *out,size_t n,const char *a,const char *b){snprintf(o
 static int quit_marks;   /* Quit on the menu marks a shortcut session's end (bb_pause.c) */
 void bb_pause_quit_mark(void){quit_marks++;}
 #define kind_name pause_kind_names
+#include "bb_ra.h"
 #include "ps1-menu.inc"
 #undef kind_name
 static void menu_draw_bottom(void *ud)

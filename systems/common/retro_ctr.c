@@ -32,6 +32,7 @@ bool bbp_route_declined(void) __attribute__((weak));   /* the owner-state module
 #include "fs_path.h"
 #include "bb_pause.h"
 #include "bb_feature_ui.h"
+#include "bb_ra.h"
 #include "ui_format.h"
 #ifdef BB_RETRO_SPEED
 #include "game_palette.h"
@@ -338,7 +339,7 @@ BB_MENU_CODE static const char *state_launch_refusal(bool *back)
 static size_t state_size(void){return host.loaded?host.desc->core->serialize_size():0;}
 static BB_MENU_CODE size_t legacy_state_size(void){return bb_retro_legacy_state_size(&host);}
 static bool state_save(void *p,size_t n,size_t *len){return bb_retro_state_save(&host,p,n,len);}
-static bb_state_result state_load(const void *p,size_t n,bool keep){return bb_retro_state_load(&host,p,n,keep);}
+static bb_state_result state_load(const void *p,size_t n,bool keep){bb_state_result r=bb_retro_state_load(&host,p,n,keep);bb_ra_reset();return r;}
 static bool battery(void **p,size_t *n){return bb_retro_battery(&host,p,n);}
 static size_t rtc_size(void){return bb_retro_rtc_size(&host);}
 static bool rtc_get(void *p,size_t n){return bb_retro_rtc_get(&host,p,n);}
@@ -411,9 +412,9 @@ static uint32_t speed_pre(uint32_t held)
   }
  } else rewind_hint=false;
  speed_muted=speed_on || speed_icon<0;
- if(speed_icon<0)speed_rewound++;
+ if(speed_icon<0){speed_rewound++;bb_ra_reset();}
  /* Fast forward: up to 3 more frames per shown frame, no picture; the clock never owes frames afterwards. */
- for(unsigned extra=speed_on?BB_SPEED_FF_EXTRA:0;extra;extra--){bb_retro_run_frame(&host,held,true);bb_speed_capture();speed_extra++;}
+ for(unsigned extra=speed_on?BB_SPEED_FF_EXTRA:0;extra;extra--){bb_retro_run_frame(&host,held,true);bb_speed_capture();speed_extra++;bb_ra_frame();}
  if(speed_on)bb_retro_rebase(&host);
  return held;
 }
@@ -451,11 +452,11 @@ static void pause_audio(bool paused)
 }
 static void rebase(void){bb_retro_rebase(&host);}
 #ifdef BB_RETRO_SPEED
-static void reset(void){host.desc->core->reset();bb_speed_reset();}
+static void reset(void){host.desc->core->reset();bb_speed_reset();bb_ra_reset();}
 static void restored(void)
 {if(sound){audio_exit();sound=audio_init(host.av.timing.sample_rate);if(sound)audio_boost_sync();audio_pause(true);}rebase();bb_speed_reset();}
 #else
-static void reset(void){host.desc->core->reset();}
+static void reset(void){host.desc->core->reset();bb_ra_reset();}
 static void restored(void)
 {if(sound){audio_exit();sound=audio_init(host.av.timing.sample_rate);if(sound)audio_boost_sync();audio_pause(true);}rebase();}
 #endif
@@ -807,6 +808,7 @@ static inline __attribute__((always_inline)) bool load_content(const char *path,
 static inline __attribute__((always_inline)) bb_run_result finish_run(void *rom,aptHookCookie *cookie,
  char *error,size_t cap,bb_run_result result,const char *start_refusal)
 {
+ bb_ra_stop();
  speed_end();
  bool execution_ok=bb_save_runnable();
  const char *restore_error="Postcard load failed. Restart the game to continue.";
@@ -943,6 +945,9 @@ bb_run_result bb_retro_ctr_run(const bb_launch *l,const bb_retro_desc *desc,char
  if(!back)note_started_game(l,desc->system->id,pause.title);
  dev_game_started(l->path,state_ok);
  speed_begin(back);
+#ifdef BB_RETRO_SPEED
+ if(!back)bb_ra_start(l->path,speed_say);
+#endif
  uint64_t report=ticks(),report_frames=0,report_drawn=0,report_shown=0;
  uint64_t drawn=0,shown=0,emu_ticks=0,present_ticks=0;
  bb_run_result result=BB_RUN_QUIT;
@@ -992,6 +997,7 @@ bb_run_result bb_retro_ctr_run(const bb_launch *l,const bb_retro_desc *desc,char
   if(!bb_retro_step(&host,held)){result=host.stalled?BB_RUN_STALLED:BB_RUN_QUIT;break;}
   uint64_t emu_cost=ticks()-emu_start;
   emu_ticks+=emu_cost;
+  bb_ra_frame();
   if(!video_gpu_accepting() || bb_exit_abandoned() || MEMORY_FAILED())break;   /* back to the library with the message, everything given back below */
   speed_post();
   present_frame(emu_cost,&drawn,&shown,&present_ticks);

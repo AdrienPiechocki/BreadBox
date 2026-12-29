@@ -450,6 +450,15 @@ def link_in(root, script_path, objects, command, arm):
     if not sections and not windows(script_path.read_text()):
         subprocess.run(command, check=True)
         return
+    # The achievement hooks do not fit the pinned layout (its gaps are all but full), so this
+    # fork links without the gap packing and lets the fixed windows grow. BB_PINNED_LAYOUT=1
+    # restores the original link. Speed then depends on a console measurement.
+    if os.environ.get('BB_PINNED_LAYOUT') != '1':
+        loose = INCLUDE.sub(lambda include: Path(include[1]).read_text(), script_path.read_text())
+        (root / script_path.name).write_text(open_windows(loose))
+        subprocess.run(command, env=dict(os.environ, TOPDIR=str(root), LC_ALL='C'), check=True)
+        print('Menu layout: not pinned (achievements fork)')
+        return
     # Include the GBA core's frame pins before locating its padding. Like ld,
     # resolve these paths from the application object directory.
     script = INCLUDE.sub(lambda include: Path(include[1]).read_text(), script_path.read_text())

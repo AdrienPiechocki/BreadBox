@@ -18,6 +18,7 @@ source = r'''
 #include <string.h>
 #include "libretro.h"
 #include "ps1_messages.h"
+#include "bb_ra.h"
 
 static unsigned shown, logged;
 static char visible[512], log_line[512];

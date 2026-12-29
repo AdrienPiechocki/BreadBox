@@ -1,4 +1,5 @@
 #include "retro_host.h"
+#include "bb_ra.h"   /* the core's memory map, for achievements */
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
@@ -61,8 +62,9 @@ static bool rh_environment(unsigned cmd,void *data)
   if(h->loaded && (av->timing.fps!=h->av.timing.fps || av->timing.sample_rate!=h->av.timing.sample_rate))return false;
   h->av=*av;return true;
  }
+ case RETRO_ENVIRONMENT_SET_MEMORY_MAPS:bb_ra_memory_map(data);return true;
  case RETRO_ENVIRONMENT_SET_VARIABLES:case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:
- case RETRO_ENVIRONMENT_SET_MEMORY_MAPS:case RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME:
+ case RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME:
  case RETRO_ENVIRONMENT_SET_PERFORMANCE_LEVEL:return true;
  default:return false;
  }

@@ -12,6 +12,7 @@
 #include "cold_code.h"
 #include "page_turn.h"
 #include "memory_cards.h"
+#include "bb_ra.h"
 #include "savestates.h"
 #include "ps1_progress_paths.h"
 #include "statefile.h"

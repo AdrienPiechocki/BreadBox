@@ -200,7 +200,10 @@ CFLAGS += $(foreach s,$(CORE_SYSTEMS),$(addprefix -I$(TOPDIR)/../../,$($(s)_CORE
 endif
 
 FORWARDER_CTRU := $(TOPDIR)/$(BUILD)/libctru.a
-LIBS	:= $(CORELIB) -lcitro2d -lcitro3d -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lpng16 -lz $(FORWARDER_CTRU) -lm
+RA_LIB := $(TOPDIR)/../ra/librcheevos.a
+CFLAGS += -DBB_RA
+bb_ra.o: CFLAGS += -DRC_NO_THREADS -I$(TOPDIR)/../../deps/rcheevos/include -I$(TOPDIR)/../../systems/gb/core/libgambatte/libretro-common/include
+LIBS	:= $(RA_LIB) $(CORELIB) -lcitro2d -lcitro3d -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lpng16 -lz $(FORWARDER_CTRU) -lm
 ifneq ($(CORE_SYSTEMS),)
 LIBS += $(CORE_BLOBS) $(FORWARDER_CTRU) $(foreach s,$(LINKED_CORES),$($(s)_CORE_LIBS)) -lz -lm
 endif

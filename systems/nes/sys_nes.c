@@ -32,6 +32,7 @@
 #include "bb_progress_owner.h"
 #include "bb_pause.h"
 #include "boxart.h"
+#include "bb_ra.h"
 #include "retro_speed.h"
 #include "ui.h"
 #include "../../build/systems/nes/loadable.h"
@@ -438,6 +439,7 @@ static __attribute__((optimize("Oz"))) bb_run_result run(const bb_launch *l,char
  bb_retro_ctr_speed(&speed);
  bb_launch launch=*l;
  launch.entry=&entry;
+ bb_ra_expect(BB_RA_NES);bb_ra_content(rom,rom_size);
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
  bb_run_result result=bb_retro_ctr_run_progress(&launch,&d,&progress,error,cap,rom,rom_size);
 #else

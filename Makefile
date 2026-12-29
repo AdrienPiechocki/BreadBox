@@ -10,6 +10,7 @@ $(error APP=$(APP) no longer exists: PSX3D is retired, plain make builds BreadBo
 endif
 include apps/breadbox.mk
 .DEFAULT_GOAL := all
+include deps/rcheevos/breadbox.mk
 
 # Builds the PCSX-ReARMed core as a static library, then the BreadBox app.
 .PHONY: all core app image-only cia cxi clean sdk-check host-tests title-version-check print-title-version source-epoch-check
@@ -124,7 +125,7 @@ system-cores: core
 app: system-cores
 endif
 
-app: changelog-header title-version-check core
+app: changelog-header title-version-check core build/ra/librcheevos.a
 	@python3 tools/presets/check.py
 	@python3 tools/build/core-loadable.py clean $(SYSTEMS)
 	@# Retire the shared RomFS artifact from older forwarder builds.
