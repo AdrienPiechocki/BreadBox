@@ -612,6 +612,8 @@ void bb_ra_stop(void)
   worker = NULL;
  }
  deliver();
+ /* Raised now: rcheevos crashes on a "game completed" still pending when it unloads. */
+ rc_client_do_frame(client);
  job *j;
  while((j = pop(&pending))) { if(j->award) queue_unlock(j->award); release(j); }
  rc_client_destroy(client);
