@@ -185,12 +185,12 @@ void C3Di_RenderQueueInit(void)
 	// Framebuffer textures interleave PICA draws with ordered GX copies.
 	// A 32-entry queue forces a submit/wait every few strips even when
 	// command-buffer space remains. These CPU-only queues need 16 KiB.
-	gxCmdEntry_s *entries = malloc(256 * sizeof(gxCmdEntry_s));
-	gxCmdEntry_s *extra = malloc(256 * sizeof(gxCmdEntry_s));
+	gxCmdEntry_s *entries = malloc(2048 * sizeof(gxCmdEntry_s));
+	gxCmdEntry_s *extra = malloc(2048 * sizeof(gxCmdEntry_s));
 	if (entries && extra) {
 		free(ctx->gxQueue.entries);
 		ctx->gxQueue.entries = entries;
-		ctx->gxQueue.maxEntries = 256;
+		ctx->gxQueue.maxEntries = 2048;
 		extraQueue.entries = extra;
 	} else {
 		free(entries);
