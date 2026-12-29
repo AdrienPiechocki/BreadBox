@@ -1,3 +1,32 @@
+> # Unofficial fork: BreadBox with RetroAchievements
+>
+> Based on [BreadBox](https://github.com/BreadChaser/BreadBox) 0.9.6.1 by BreadChaser.
+> Not affiliated with or supported by BreadBox or RetroAchievements: please do not
+> report problems with this fork upstream. Everything below this box is the original
+> README, and its download links lead to the official app, without these changes.
+>
+> **What is added**
+> - RetroAchievements (softcore only) for PlayStation, Game Boy Advance, Game Boy /
+>   Color and NES.
+> - A fix for the built-in PlayStation BIOS offering to format memory cards
+>   (seen with Xenogears).
+> - A speed fix for screen distortion effects (Xenogears).
+> - The app updater is off, so an official release cannot replace this build.
+>
+> **Setup, on the SD card**
+> - `_nds/nds-bootstrap/ra.cfg` with two lines, `username=...` and `password=...`
+>   (your RetroAchievements account, stored in plain text).
+> - `3ds/ra-sync/cacert.pem`: a CA bundle, for example
+>   [curl's](https://curl.se/docs/caextract.html). Without it nothing connects.
+>
+> Unlocks that cannot be sent are kept in `ra_unlocks.txt` at the root of the card, in
+> the format of a separate "RA Sync" app that is not part of this repository.
+>
+> **Status:** tried on an Old 2DS only. Game recognition on GBC, GBA and PS1, unlocks on
+> GBA and PS1. NES and offline play are untried, and the effect on speed is not measured.
+>
+> It installs over the official app (same title ID). Saves and settings are shared.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/header-dark.png">
