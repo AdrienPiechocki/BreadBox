@@ -2009,6 +2009,12 @@ static void psxBios__bu_init() { // 70
 	storeRam32(A_CARD_HLVL_FN + 0, 0);
 	storeRam32(A_CARD_HLVL_FN + 4, 0);
 
+	/* The real _bu_init reads both cards' directories, which also acknowledges
+	 * their "new card" flag. Left set, _card_info answers "new card" for ever
+	 * and a game that does not clear it itself (Xenogears) offers to format. */
+	McdFlag[0] &= ~8;
+	McdFlag[1] &= ~8;
+
 	DeliverEvent(0xf0000011, 0x0004);
 	DeliverEvent(0xf4000001, 0x0004);
 
@@ -3370,6 +3376,27 @@ static void psxBios__card_load_dir() // A ac
 	mips_return(1);
 }
 
+/* A(AFh) card_write_test: a dummy write to sector 3Fh, whose only effect is to
+ * clear the card's "new" flag. _card_info keeps answering "new card" until then. */
+static void psxBios__card_write_test() // A af
+{
+	int port = card_get_port(a0) & 1;
+
+	PSXBIOS_LOG("psxBios_%s %02x\n", biosA0n[0xaf], a0);
+	if (McdDisable[port] || !(loadRam8(A_CARD_STATUS1 + port) & 1)) {
+		mips_return(0);
+		return;
+	}
+	McdFlag[port] &= ~8;
+	storeRam32(A_CARD_ACHAN, a0);
+	storeRam8(A_CARD_STATUS1 + port, 4); // busy/write
+	storeRam32(A_CARD_SCTR_LFT, 1);
+	storeRam32(A_CARD_HANDLER, CARD_HARDLER_WRITE);
+
+	// card_vint_handler() ends it
+	mips_return(1);
+}
+
 static void card_vint_handler(void)
 {
 	u32 handler, spec;
@@ -4068,7 +4095,7 @@ void psxBiosInit() {
 	biosA0[0xac] = psxBios__card_load_dir;
 	//biosA0[0axd] = psxBios__card_auto;
 	//biosA0[0xae] = psxBios_bufs_cd_4;
-	//biosA0[0xaf] = psxBios_sys_a0_af;
+	biosA0[0xaf] = psxBios__card_write_test;
 	//biosA0[0xb0] = psxBios_sys_a0_b0;
 	//biosA0[0xb1] = psxBios_sys_a0_b1;
 	//biosA0[0xb2] = psxBios_do_a_long_jmp
