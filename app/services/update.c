@@ -738,6 +738,9 @@ static bool update_prefs_ready(void){return __atomic_load_n(&update_prefs_loaded
  * shows this on the card, and Check now answers with it. Each line fits the card's one foot line (tests/ui_fit). */
 static const char *update_unavailable(void)
 {
+#ifdef BB_NO_UPDATES
+ return "Off in this version";
+#endif
  if(update_developer_busy())return "Off while remote is on";
  if(envIsHomebrew() || update_identity_unavailable)return "Needs the installed app";
  if(!update_prefs_ready())return "Starting...";
@@ -871,7 +874,11 @@ void PSX3D_COLD bb_update_menu_tick(void)
  if(update_machine.state==BB_UPDATE_DOWNLOAD || update_machine.state==BB_UPDATE_VERIFY)(void)update_poll(false);
 }
 static void update_begin(void)
-{if(!update_initialized && update_enqueue(update_initialize_job)){update_initialized=true;aptHook(&update_apt_cookie,update_apt,NULL);}}
+{
+#ifdef BB_NO_UPDATES
+ return;   /* this build is a fork: an official release would replace it */
+#endif
+ if(!update_initialized && update_enqueue(update_initialize_job)){update_initialized=true;aptHook(&update_apt_cookie,update_apt,NULL);}}
 bool bb_update_tick(void)
 {
  if(bb_exit_abandoned())return true;

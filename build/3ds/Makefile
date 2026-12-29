@@ -201,7 +201,7 @@ endif
 
 FORWARDER_CTRU := $(TOPDIR)/$(BUILD)/libctru.a
 RA_LIB := $(TOPDIR)/../ra/librcheevos.a
-CFLAGS += -DBB_RA
+CFLAGS += -DBB_RA -DBB_NO_UPDATES
 bb_ra.o: CFLAGS += -DRC_NO_THREADS -I$(TOPDIR)/../../deps/rcheevos/include -I$(TOPDIR)/../../systems/gb/core/libgambatte/libretro-common/include
 LIBS	:= $(RA_LIB) $(CORELIB) -lcitro2d -lcitro3d -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lpng16 -lz $(FORWARDER_CTRU) -lm
 ifneq ($(CORE_SYSTEMS),)
