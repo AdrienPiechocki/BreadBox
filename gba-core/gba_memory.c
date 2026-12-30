@@ -22,15 +22,41 @@
 #include "streams/file_stream.h"
 
 bool vram_interpreter_active, vram_interpreter_smc;
+#ifdef GBA_RAM_RANGES
+/* Translated-code words a code-write burst stored to (cpu.cc): at its end only
+ * the blocks over them are retired. A count past the table means too many. */
+u32 gba_burst_words[GBA_BURST_WORDS], gba_burst_masks[GBA_BURST_WORDS], gba_burst_count;
+static void burst_record(u32 address)
+{
+  u32 offset = address & (address >> 24 == 3 ? 0x7FFF : 0x3FFFF);
+  u32 word = (address & 0xFF000000) | (offset & ~3U);
+  u32 mask = 0xFFU << ((offset & 3) * 8), i = gba_burst_count;
+  if (i > GBA_BURST_WORDS)
+    return;
+  while (i--)
+    if (gba_burst_words[i] == word) { gba_burst_masks[i] |= mask; return; }
+  if (gba_burst_count < GBA_BURST_WORDS) {
+    gba_burst_words[gba_burst_count] = word;
+    gba_burst_masks[gba_burst_count] = mask;
+  }
+  gba_burst_count++;
+}
+#endif
 void vram_interpreter_mark_write(u32 address, u32 bytes)
 {
-  if (!vram_interpreter_active || vram_interpreter_smc) return;
+  if (!vram_interpreter_active) return;
   u8 *tags; u32 mask;
   if ((address >> 24) == 2) { tags = ewram + 0x40000; mask = 0x3FFFF; }
   else if ((address >> 24) == 3) { tags = iwram; mask = 0x7FFF; }
   else return;
   for (u32 i = 0; i < bytes; i++)
-    if (tags[(address + i) & mask]) { vram_interpreter_smc = true; break; }
+    if (tags[(address + i) & mask]) {
+      vram_interpreter_smc = true;
+#ifdef GBA_RAM_RANGES
+      for (u32 j = 0; j < bytes; j++) burst_record(address + j);
+#endif
+      break;
+    }
 }
 
 /* Sound */

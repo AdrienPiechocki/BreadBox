@@ -118,7 +118,12 @@ u32 function_cc execute_arm_vram(u32 cycles);
 #define GBA_RAM_BURST 1
 #ifdef BREADBOX_ARENA
 #define GBA_RAM_RANGES 1
+#define GBA_BURST_WORDS 128
+extern u32 gba_burst_words[GBA_BURST_WORDS], gba_burst_masks[GBA_BURST_WORDS], gba_burst_count;
 void smc_invalidate_range(u32 address, u32 changed);
+void smc_retire_range(u32 address, u32 changed);
+bool smc_ram_cache_low(void);
+void translate_icache_sync(void);
 cpu_alert_type smc_dma_transfer(unsigned channel, int *cycles);
 int bb_dma_bulk_transfer(unsigned dma_chan, int *usedcycles, cpu_alert_type *alert_out);
 void smc_dma_flush(void);

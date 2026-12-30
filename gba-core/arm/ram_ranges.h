@@ -20,6 +20,7 @@
 enum {
   RANGE_LIMIT = 2048,
   RANGE_THUNK_SIZE = 16,
+  RANGE_LOW_WATER = 96 * 1024,
   RANGE_OFFSET_BITS = 20,
   RANGE_OFFSET_MASK = (1 << RANGE_OFFSET_BITS) - 1,
 };
@@ -427,6 +428,31 @@ RANGE_TEXT void smc_invalidate_range(u32 address, u32 changed)
   if (range_retained_tags)
     range_drain_retained();
   range_apply(address, changed, false);
+}
+
+/* The store that starts a code-write burst has already landed, before the
+ * burst records anything: retire its blocks (and any queued STM words) now.
+ * Their tags stay, so the writes that follow still count towards the storm;
+ * the next smc_invalidate_range clears them. */
+RANGE_COLD void smc_retire_range(u32 address, u32 changed)
+{
+#ifdef BB_VERIFY_NATIVE_REUSE
+  if (gba_smc_range_force_flush) {
+    flush_translation_cache_ram();
+    return;
+  }
+#endif
+  range_apply(address, changed, true);
+}
+
+/* Retired code stays in the RAM cache, so bursts fill it. Running out in the
+ * middle of a translation drops the ROM cache too (unpublish_block): reset the
+ * RAM cache at a burst end instead, while there is still room. */
+RANGE_COLD bool smc_ram_cache_low(void)
+{
+  u32 used = (u32)(ram_translation_ptr - ram_translation_cache) +
+             (0x10000 - ram_block_tag) / 2 * sizeof(ramtag_type);
+  return used + RANGE_LOW_WATER > RAM_CACHE_CAPACITY;
 }
 
 /* Whether an aligned word store hits translated code; *changed gets the

@@ -3769,7 +3769,12 @@ extern "C" SMC_TEXT u32 function_cc smc_code_change(
   u32 *s = gba_smc_storm;
   smc_storm_count(frame_counter);
   if (s[2] >= RAM_BURST_STORM || s[3] >= RAM_BURST_STORM)
+  {
+#ifdef GBA_RAM_RANGES
+    smc_retire_range(address, changed);
+#endif
     return 1;
+  }
 #ifdef GBA_RAM_RANGES
   smc_invalidate_range(address, changed);
 #else
@@ -3850,6 +3855,22 @@ extern "C" SMC_TEXT void smc_storm_clear(void)
   memset(gba_smc_storm, 0, sizeof(gba_smc_storm));
 }
 
+/* Drop the translations a burst made stale. Retiring only the blocks over the
+ * written words keeps the rest of the RAM cache: a sound mixer patching its
+ * loop several times a frame no longer retranslates all of IWRAM each time. */
+static void smc_burst_retire(void)
+{
+#ifdef GBA_RAM_RANGES
+  if (gba_burst_count <= GBA_BURST_WORDS && !smc_ram_cache_low()) {
+    for (u32 i = 0; i < gba_burst_count; i++)
+      smc_invalidate_range(gba_burst_words[i], gba_burst_masks[i]);
+    translate_icache_sync();
+    return;
+  }
+#endif
+  flush_translation_cache_ram();
+}
+
 /* A store changed translated RAM code (REG_PC: the next instruction). Self-
  * rewriting loops (sound mixers patching their unrolled loop) write many
  * words in a row; interpreting until the writes stop and dropping the
@@ -3859,6 +3880,9 @@ u32 function_cc execute_ram_burst(u32 cycles)
   vram_interpreter_active = true;
   vram_interpreter_smc = false;
   gba_smc_storm[0] = gba_smc_storm[4] = 0;
+#ifdef GBA_RAM_RANGES
+  gba_burst_count = 0;
+#endif
   gba_smc_burst = 1;
   u32 result;
   if ((s32)cycles <= 0) {
@@ -3871,7 +3895,7 @@ u32 function_cc execute_ram_burst(u32 cycles)
   gba_smc_burst = 0;
   vram_interpreter_active = false;
   smc_burst_end(result);
-  flush_translation_cache_ram();
+  smc_burst_retire();
   return result;
 }
 #endif
