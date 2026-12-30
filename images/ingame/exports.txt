@@ -173,6 +173,9 @@ sw_framelog
 ?bb_forwarder_shortcut_row
 ?bb_forwarder_ui_open
 ?bb_menu_saves_hold
+?bb_oaf_label
+?bb_oaf_offered
+?bb_oaf_start
 ?bb_save_slots_active
 ?bb_save_slots_label
 ?bb_save_slots_open

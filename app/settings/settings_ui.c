@@ -10,6 +10,7 @@
  *   Collection   Games folder, Import again from PSX3D
  *   About        Credits, How to install, Welcome (when the welcome tour is built in)
  * A game's own Settings (shelf or pause) opens straight on its system page, with This game selected. */
+#include "bb_oaf.h"
 #include "settings_state.h"
 static bool active,debug_capture,folders_requested,hands_preview;
 static settings_state *state_ptr;
@@ -355,7 +356,10 @@ static BB_MENU_CODE void settings_save_slots_value(settings_state *s)
 #endif
 static BB_MENU_CODE void list_game_actions(settings_state *s)
 {
- if(level(s)->page!=PAGE_SYSTEM || !s->context.game || s->context.running || theme_is_room())return;
+ if(level(s)->page!=PAGE_SYSTEM || !s->context.game || s->context.running)return;
+ /* in every look: the Room's game card has no row for it, its Options page (X) does */
+ if(bb_oaf_offered && bb_oaf_offered(s->context.path))page_row(s,APP_OAF,bb_oaf_label,NULL);
+ if(theme_is_room())return;
 #if R15_SAVE_SLOTS
  if(bb_save_slots_open && R15_SLOTS_EARLIER(level(s)->system))
   page_row(s,APP_SAVE_SLOTS,bb_save_slots_label,NULL);
@@ -994,6 +998,9 @@ __attribute__((optimize("Os"))) static BB_MENU_CODE bool activate(settings_state
   bb_save_slots_open(level(s)->system,s->context.path,s->context.key,s->context.title,0,false,s->top);
   break;
 #endif
+ case APP_OAF:
+  if(bb_oaf_start)bb_oaf_start(s->context.path);
+  break;
  case APP_FORWARDER:{
   const bb_system_t *sys=level(s)->system;
   bb_forwarder_ui_open(sys,s->context.path,s->context.key,s->context.title,settings_backdrop,s);

@@ -20,6 +20,7 @@
 #include "last_picture.h"
 #include "bb_pause.h"
 #include "bb_platform.h"
+#include "bb_oaf.h"
 #include "platform_video.h"
 #include "video_close.h"
 #include "core_hooks.h"
@@ -802,6 +803,7 @@ static BB_MENU_CODE void startup_storage(void *unused)
 	prepare_storage();   // lists the app folder once and makes the folders it lacks
 	boot_mark("folders");
 	log_init();
+	if (bb_oaf_cleanup) bb_oaf_cleanup();   // the last "Start with open_agb_firm" is over
 }
 
 typedef struct {

@@ -1,0 +1,37 @@
+diff --git a/source/arm11/open_agb_firm.c b/source/arm11/open_agb_firm.c
+index 05baff8..ca7c3e8 100644
+--- a/source/arm11/open_agb_firm.c
++++ b/source/arm11/open_agb_firm.c
+@@ -246,9 +246,20 @@ static void gameCfg2SavePath(char cfgPath[512], const u8 saveSlot)
+ 	strcpy(cfgPath + strlen(cfgPath) - 4, (saveSlot == 0 ? ".sav" : numberedExt));
+ }
+ 
++// BreadBox: it booted this FIRM by putting it in place of boot.firm. Put the
++// console's own boot.firm back before anything else can fail.
++static void restoreBootFirm(void)
++{
++	FILINFO fi;
++	if(fStat("sdmc:/boot.firm.bb-saved", &fi) != RES_OK) return;
++	fUnlink("sdmc:/boot.firm");
++	fRename("sdmc:/boot.firm.bb-saved", "/boot.firm");
++}
++
+ Result oafParseConfigEarly(void)
+ {
+ 	Result res;
++	restoreBootFirm();
+ 	do
+ 	{
+ 		// Create the work dir and switch to it.
+@@ -283,7 +294,10 @@ Result oafInitAndRun(void)
+ 		{
+ 			// Try to load the ROM path from autoboot.txt.
+ 			// If this file doesn't exist show the file browser.
+-			res = fsLoadPathFromFile("autoboot.txt", filePath);
++			// BreadBox asks for one game, once.
++			res = fsLoadPathFromFile("bb-autoboot.txt", filePath);
++			if(res == RES_OK) fUnlink("bb-autoboot.txt");
++			else res = fsLoadPathFromFile("autoboot.txt", filePath);
+ 			if(res == RES_FR_NO_FILE)
+ 			{
+ 				res = showFileBrowser(filePath);
