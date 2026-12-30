@@ -3877,20 +3877,24 @@ static RANGE_HOOK void range_init_dispatch(void *address, int value, size_t size
  * the reuse pool's original publication path has no range records. */
 static RANGE_HOOK bool range_reuse_arm(u32 pc)
 {
-  ram_range_count = RANGE_LIMIT;
 #if RETAIN_RAM_JIT
+  if (!retain_active())
+    ram_range_count = RANGE_LIMIT;
   return retain_build_arm(pc);
 #else
+  ram_range_count = RANGE_LIMIT;
   return reuse_build_arm(pc);
 #endif
 }
 
 static RANGE_HOOK bool range_reuse_thumb(u32 pc)
 {
-  ram_range_count = RANGE_LIMIT;
 #if RETAIN_RAM_JIT
+  if (!retain_active())
+    ram_range_count = RANGE_LIMIT;
   return retain_build_thumb(pc);
 #else
+  ram_range_count = RANGE_LIMIT;
   return reuse_build_thumb(pc);
 #endif
 }

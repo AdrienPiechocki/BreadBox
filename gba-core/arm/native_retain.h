@@ -25,7 +25,6 @@ _Static_assert(sizeof(struct retained_pool) <= sizeof(struct reuse_pool),
                "the ordinary admission's zeroing must initialize retained metadata");
 
 extern bool bb_gba_jit_can_grow(void) __attribute__((weak));
-static bool retained_mode __attribute__((section(".gba_ram_trial.bss")));
 #define retained_pool ((struct retained_pool *)reuse_pool)
 
 static inline bool retain_active(void)
@@ -183,6 +182,15 @@ static RETAIN_TEXT bool retain_hit(u32 pc, bool thumb, const struct reuse_entry 
   if (stable_ram_end == ram_translation_ptr)
     stable_ram_end += entry->native_size;
   ram_translation_ptr += entry->native_size;
+  u8 *native = ram_translation_cache + entry->native_offset;
+  if (*(u32 *)native != entry->first_word) {
+    *(u32 *)native = entry->first_word;
+    ram_jit_written = true;
+#ifndef _3DS
+    __clear_cache(native, native + sizeof(u32));
+#endif
+  }
+  range_record(pc, pc + entry->source_size, thumb, native);
   retain_set_dispatch(pc, thumb, entry->native_offset);
   RETAIN_COUNT(hits);
   return true;
@@ -256,6 +264,13 @@ static RETAIN_TEXT void retain_remember(u32 pc, u32 end, bool thumb, const u8 *a
   retained_pool->buckets[bucket] = entry_offset;
   retained_pool->metadata_used += record;
   retained_pool->native_used += bytes;
+  entry->first_word = *(u32 *)native;
+  /* The emitter recorded the copy in the ordinary cache: follow the move. */
+  for (u32 i = ram_range_count; i && ram_range_count < RANGE_LIMIT; i--)
+    if (range_offset(&ram_ranges[i - 1]) == (u32)(address - ram_translation_cache)) {
+      ram_ranges[i - 1].native_offset_and_guest_halfwords += native_offset - range_offset(&ram_ranges[i - 1]);
+      break;
+    }
   retain_set_dispatch(pc, thumb, native_offset);
   RETAIN_COUNT(remembers);
 #ifdef BB_GBA_TRIAL_RETAIN_DIAGNOSTIC

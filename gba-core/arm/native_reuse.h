@@ -36,6 +36,7 @@ struct reuse_entry {
   u32 native_size;
   u16 source_size, exit_count;
   u8 terminal_cycle;
+  u32 first_word;   /* retained code: the word a range retirement overwrites */
   /* Exits, aligned native bytes, guest bytes, then cycle markers. */
   struct reuse_exit exits[];
 };
@@ -92,6 +93,11 @@ static REUSE_TEXT void reuse_clear(void)
   reuse_last_frame = frame_counter;
 }
 
+#if RETAIN_RAM_JIT
+extern bool bb_gba_jit_can_grow(void) __attribute__((weak));
+static bool retained_mode __attribute__((section(".gba_ram_trial.bss")));
+#endif
+
 static REUSE_TEXT void reuse_observe_frame(void)
 {
   reuse_frames += frame_counter - reuse_last_frame;
@@ -106,6 +112,10 @@ static REUSE_TEXT void reuse_observe_frame(void)
   u32 writes = flushes > capacity ? flushes - capacity : 0;
 
   if (reuse_pool) {
+#if RETAIN_RAM_JIT
+    if (retained_mode)
+      return;            /* live tags point into the retained code */
+#endif
     reuse_low_windows = writes < REUSE_DISABLE ? reuse_low_windows + 1 : 0;
     if (reuse_low_windows == REUSE_LOW_WINDOWS) {
       reuse_clear();
@@ -117,7 +127,15 @@ static REUSE_TEXT void reuse_observe_frame(void)
     reuse_cooldown--;
     return;
   }
-  if (writes >= REUSE_ENABLE && !translation_gate_targets &&
+#if RETAIN_RAM_JIT
+  /* Retained code works with range retirement and costs little: start early.
+   * The template pool turns ranges off, so it still waits for a real storm. */
+  u32 enable = RAM_CACHE_CAPACITY == RAM_TRANSLATION_CACHE_SMALL_SIZE &&
+      bb_gba_jit_can_grow && bb_gba_jit_can_grow() ? 2 : REUSE_ENABLE;
+#else
+  u32 enable = REUSE_ENABLE;
+#endif
+  if (writes >= enable && !translation_gate_targets &&
       cheat_master_hook == ~0U) {
     /* Late in a session the heap may lack one 640 KiB block. Smaller pools
      * keep most repeats: on Noon's host replay 512 KiB kept 80% of the
